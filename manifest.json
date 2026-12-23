@@ -1,0 +1,24 @@
+{
+  "name": "La Famiglia — Édition Impériale",
+  "short_name": "La Famiglia",
+  "description": "Jeu de stratégie mafieuse Art Déco en temps réel avec 20 territoires, organigramme hiérarchique et guerres des 5 familles.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f131d",
+  "theme_color": "#d4af37",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
