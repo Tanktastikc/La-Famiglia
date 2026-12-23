@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>La Famiglia — Édition Impériale (v15 — Temps Réel & 20 Territoires)</title>
+<title>La Famiglia — Édition Impériale (v18.7 — PWA & Rivaux Actifs)</title>
 <meta name="theme-color" content="#d4af37" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -308,7 +308,7 @@
       <div class="brand-icon">👑</div>
       <div>
         <h1>LA FAMIGLIA</h1>
-        <div class="sub" id="hud-date">An 1 • Semaine 1 • v15 — Temps Réel & 20 Territoires</div>
+        <div class="sub" id="hud-date">An 1 • Semaine 1 • v18.7 — PWA & Rivaux Actifs</div>
       </div>
     </div>
 
@@ -328,6 +328,7 @@
         <button class="speed-btn" data-speed="2" id="spd-2">2x</button>
         <button class="speed-btn" data-speed="4" id="spd-4">4x</button>
       </div>
+      <button id="btn-install-pwa" class="gold" style="display:none">📲 Installer</button>
       <button id="btn-sound" class="ghost">🔇 Son OFF</button>
       <button id="btn-reset" class="danger">↺ Réinit.</button>
     </div>
@@ -342,11 +343,6 @@
       </div>
     </div>
     <div class="week-bar-track"><div class="week-bar-fill" id="week-progress"></div></div>
-  </div>
-
-  <div class="ticker-bar">
-    <span class="ticker-badge">EN DIRECT</span>
-    <span class="ticker-text" id="live-ticker">La guerre des Cinq Familles s’engage sur les 20 quartiers de la ville.</span>
   </div>
 
   <nav class="tabs" id="tab-nav">
@@ -871,6 +867,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // ==================== EXPANSION QUOTIDIENNE DES RIVAUX (NEUTRES) ====================
+  let dayElapsedMs = 0;
+  function rivalDailyClaimNeutral() {
+    const neutrals = state.districts.filter(d => d.owner === 'neutral');
+    if (neutrals.length === 0) return;
+    // Pick a rival family that still has at least 1 district
+    const aliveRivals = RIVAL_KEYS.filter(fac => state.districts.some(d => d.owner === fac));
+    if (aliveRivals.length === 0) return;
+    const fac = pick(aliveRivals);
+    const rs = state.rivalStates[fac];
+    const target = pick(neutrals);
+    target.owner = fac;
+    target.defense = 3;
+    if (rs) rs.cash = Math.max(0, rs.cash - 3500);
+    addLog(`🚩 Les ${FAMILIES[fac].name} s’emparent de ${target.name} (Neutre) !`, true);
+    toast(`Les ${FAMILIES[fac].name} prennent ${target.name} !`, 'info');
+    saveState();
+    renderAll();
+  }
+
   // ==================== IA AUTONOME DES 4 FAMILLES RIVALES ====================
   function runRivalAI() {
     RIVAL_KEYS.forEach(fac => {
@@ -1306,7 +1322,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ==================== RENDU DES 9 ONGLETS ====================
   function renderHUD() {
-    $('hud-date').textContent = `An ${state.year} • Semaine ${state.week} • v15 — Temps Réel & 20 Territoires`;
+    $('hud-date').textContent = `An ${state.year} • Semaine ${state.week} • v18.7 — PWA & Rivaux Actifs`;
     $('hud-dirty').textContent = fmt(state.dirtyMoney);
     $('hud-clean').textContent = fmt(state.cleanMoney);
     $('hud-swiss').textContent = fmt(state.swissAccount);
@@ -1318,7 +1334,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('era-desc').textContent = era.desc;
     $('era-weeks').textContent = `Changement dans ${state.era.weeksLeft} sem.`;
     $('clock-status').textContent = gameSpeed === 0 ? '⏸ En pause (Espace)' : `⏱ Temps réel : ${gameSpeed}x`;
-    $('live-ticker').textContent = state.ticker || '';
+    if ($('live-ticker')) $('live-ticker').textContent = state.ticker || '';
     $('btn-sound').textContent = soundOn ? '🔊 Son ON' : '🔇 Son OFF';
     document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === gameSpeed));
   }
@@ -1761,6 +1777,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Automatic real-time week progression
     if (gameSpeed > 0 && !isModalOpen()) {
       weekElapsedMs += dt * gameSpeed;
+      dayElapsedMs += dt * gameSpeed;
+      if (dayElapsedMs >= WEEK_DURATION_MS / 7) {
+        dayElapsedMs = 0;
+        rivalDailyClaimNeutral();
+      }
       const pct = clamp((weekElapsedMs / WEEK_DURATION_MS) * 100, 0, 100);
       const bar = $('week-progress');
       if (bar) bar.style.width = pct.toFixed(1) + '%';
@@ -1804,6 +1825,43 @@ document.addEventListener('DOMContentLoaded', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
   }
+
+  // PWA Install Button logic (hides automatically once installed)
+  (function () {
+    const installBtn = document.getElementById('btn-install-pwa');
+    if (!installBtn) return;
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) {
+      installBtn.style.display = 'none';
+      return;
+    }
+
+    let deferredPrompt = null;
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.style.display = 'inline-flex';
+      installBtn.style.alignItems = 'center';
+      installBtn.style.gap = '4px';
+    });
+
+    installBtn.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      if (outcome === 'accepted') {
+        installBtn.style.display = 'none';
+      }
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredPrompt = null;
+      installBtn.style.display = 'none';
+    });
+  })();
 </script>
 </body>
 </html>
