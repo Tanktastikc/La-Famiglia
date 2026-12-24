@@ -1,4 +1,4 @@
-const CACHE_NAME = 'la-famiglia-v19-2-pol';
+const CACHE_NAME = 'la-famiglia-v19-3-pol';
 const ASSETS = [
   './',
   './index.html',
