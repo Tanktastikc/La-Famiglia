@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>La Famiglia — Édition Impériale (v18.7 — PWA, Rivaux Agressifs & Aide)</title>
+<title>La Famiglia — Édition Impériale (v19.2 — Équilibrée & Score Live)</title>
 <meta name="theme-color" content="#d4af37" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -1188,11 +1188,11 @@ document.addEventListener('DOMContentLoaded', () => {
       rs.cash += mine.reduce((s, d) => s + d.income, 0);
 
       const neutrals = state.districts.filter(d => d.owner === 'neutral');
-      if (neutrals.length && rs.cash >= 6000 && Math.random() < rs.aggro * 0.90) {
+      if (neutrals.length && rs.cash >= 6000 && Math.random() < rs.aggro * 0.45) {
         const n = pick(neutrals); rs.cash -= 6000; n.owner = fid; n.defense = 3;
         addLog(`🚩 Les ${FAMILIES[fid].name} s'emparent de ${n.name}.`);
         pushPress('EXPANSION', `${FAMILIES[fid].name} annexe ${n.name} !`);
-      } else if (Math.random() < rs.aggro * 0.45 && state.week >= 1) {
+      } else if (Math.random() < rs.aggro * 0.14 && state.week >= 4) {
         // 50% chance rival vs rival war
         if (Math.random() < 0.5) {
           const other = state.districts.filter(d => d.owner !== fid && d.owner !== 'neutral' && d.owner !== 'player');
@@ -1655,7 +1655,15 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       const chance = estimateAttackChance(d.id);
       if (state.playerAttack) {
-        panelHtml += `<button disabled>${state.playerAttack.districtId === d.id ? 'Attaque en cours...' : '1 attaque à la fois'}</button>`;
+        if (state.playerAttack.districtId === d.id) {
+          const a = state.playerAttack;
+          const p = Math.round(a.progress / a.duration * 100);
+          const atkScore = Math.round(32 + state.respect * 0.4 + state.org.soldiers * RANK.soldier.pts + state.org.capos.length * 4);
+          const defScore = d.defense * 10;
+          panelHtml += `<div class="op-box attack"><b>ASSAUT EN COURS (${p}%)</b><br>Score Attaque <b>${atkScore}</b> vs Défense <b>${defScore}</b> (~${a.chance}%)<div class="prog-track"><div class="prog-fill red" style="width:${p}%"></div></div></div>`;
+        } else {
+          panelHtml += `<button disabled>1 attaque à la fois</button>`;
+        }
       } else {
         const paused = gameSpeed === 0;
         const underAtk = isDistrictUnderAttack(d.id);
@@ -1667,7 +1675,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ? '🛡️ Quartier déjà sous attaque'
             : !hasOrigin
               ? '🚫 Quartiers alliés sous attaque'
-              : `⚔️ Attaquer (~${chance}% · 9 000 $ · 2 sem.)`;
+              : `⚔️ Attaquer (~${chance}% · 9 000 $ · 5 sem.)`;
         panelHtml += `<button class="danger" ${blocked ? 'disabled title="Attaque indisponible"' : ''} onclick="window.__app.attack('${d.id}')">${label}</button>`;
       }
     }
