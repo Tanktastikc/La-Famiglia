@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>La Famiglia — Édition Impériale (v19.4 · 19.2 — Équilibrée & Score Live)</title>
+<title>La Famiglia — Édition Impériale (v19.5 · 19.2 — Équilibrée & Score Live)</title>
 <meta name="theme-color" content="#d4af37" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -1855,9 +1855,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const members = [
       ...(state.org.consigliere ? [{ id: 'consigliere', name: state.org.consigliere.name, role: 'consigliere', districtId: state.hqDistrictId }] : []),
       ...(state.org.underboss ? [{ id: 'underboss', name: state.org.underboss.name, role: 'underboss', districtId: state.org.underboss.districtId || state.hqDistrictId }] : []),
-      ...state.org.lieutenants.map(l => ({ id: l.id, name: l.name, role: 'lieutenant', districtId: l.districtId })),
-      ...state.org.capos.map(c => ({ id: c.id, name: c.name, role: 'capo', districtId: c.districtId })),
-      ...roster.map(s => ({ id: s.id, name: s.name, role: 'soldier', districtId: s.districtId }))
+      ...state.org.lieutenants.map(l => ({ id: l.id, name: l.name, role: 'lieutenant', districtId: l.districtId, level: l.level || 1 })),
+      ...state.org.capos.map(c => ({ id: c.id, name: c.name, role: 'capo', districtId: c.districtId, level: c.level || 1 })),
+      ...roster.map(s => ({ id: s.id, name: s.name, role: 'soldier', districtId: s.districtId, level: s.level || 1 }))
     ];
 
     $('main-content').innerHTML = `
@@ -1889,13 +1889,14 @@ document.addEventListener('DOMContentLoaded', () => {
               ${list.length ? list.map(m => `<div class="org-node" draggable="true" data-member-id="${m.id}" data-member-role="${m.role}" style="cursor:grab">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                   <b>${m.name}</b>
-                  <span class="badge" style="font-size:9px;margin:0">⋮⋮ Glisser</span>
+                  <span class="badge" style="font-size:9px;margin:0">Niv. ${m.level || 1} • ⋮⋮</span>
                 </div>
                 <span style="font-size:11px;color:var(--muted)">Quartier : ${state.districts.find(d => d.id === m.districtId)?.name || 'QG'}</span>
                 <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
                   <select onchange="window.__app.moveOrgRole('${m.id}','${m.role}',this.value)" style="background:#0f131d;color:#eef1f6;border:1px solid rgba(212,175,55,0.35);border-radius:6px;padding:3px 6px;font-size:11px">
                     ${roleOrder.map(r => `<option value="${r.key}" ${r.key === m.role ? 'selected' : ''}>${r.title.replace(/^[^ ]+ /, '')}</option>`).join('')}
                   </select>
+                  <button class="teal" style="font-size:10px;padding:2px 6px" onclick="window.__app.upgradeMember('${m.role}','${m.id}')">⬆️ Niv.${(m.level||1)+1} (${fmt((m.level||1)*5000)})</button>
                   ${m.role === 'lieutenant' && state.org.underboss ? (() => {
                     const lObj = state.org.lieutenants.find(x => x.id === m.id);
                     const ubId = getUnderbossId();
@@ -2381,6 +2382,10 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
 
         <div class="card">
+          <h3>🏛️ Conseil de la Coupole — Avertissements : <span style="color:${(state.councilWarnings||0)>=2?'#f87171':'#f3d778'}">${state.councilWarnings || 0} / 3</span></h3>
+          <div style="font-size:11.5px;color:var(--muted)">Au 3e avertissement (assauts ratés), le Conseil inflige -12 Respect et remet le compteur à zéro.</div>
+        </div>
+        <div class="card">
           <h3>🤝 Diplomatie & Familles Rivales</h3>
           <div class="grid-auto">${RIVAL_KEYS.map(k => {
             const dip = state.diplomacy[k] || { pactWeeks: 0, truceWeeks: 0 };
@@ -2391,7 +2396,9 @@ document.addEventListener('DOMContentLoaded', () => {
               ${dip.truceWeeks > 0 ? `<span class="badge gold">Trêve temporaire (${dip.truceWeeks} sem.)</span>` : ''}
               <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">
                 <button class="teal" onclick="window.__app.diplo('${k}','pact')">🤝 Pacte non-agression (12 sem. · 10 000 $)</button>
+                ${dip.peaceWeeks > 0 ? `<span class="badge teal">Traité de paix (${dip.peaceWeeks} sem.)</span>` : ''}
                 <button class="gold" onclick="window.__app.diplo('${k}','truce')">🕊️ Trêve temporaire (6 sem. · 5 000 $)</button>
+                <button class="teal" onclick="window.__app.diplo('${k}','peace')">🕊️ Traité de paix (24 sem. · 18 000 $)</button>
                 <button class="danger" onclick="window.__app.diplo('${k}','provoke')">🔥 Provocation (+8 Respect · +aggro)</button>
                 <button class="ghost" onclick="window.__app.fundRival('${k}')">💰 Financer (5 000 $)</button>
               </div>
@@ -2639,6 +2646,22 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (role === 'soldier' && state.org.soldiers < getMaxSoldiers()) {
         spend(r.cost); state.org.soldiers += 1;
       } else return;
+      scheduleSave(); renderAll();
+    },
+    upgradeMember: (role, id) => {
+      let target = null;
+      if (role === 'underboss') target = state.org.underboss;
+      else if (role === 'lieutenant') target = state.org.lieutenants.find(x => x.id === id);
+      else if (role === 'capo') target = state.org.capos.find(x => x.id === id);
+      else if (role === 'soldier') target = (state.org.roster || []).find(x => x.id === id);
+      if (!target) return;
+      const lvl = target.level || 1;
+      const cost = lvl * 5000;
+      if (!canAfford(cost)) return;
+      spend(cost);
+      target.level = lvl + 1;
+      target.xp = 0;
+      addLog(`⬆️ ${target.name} amélioré au Niveau ${target.level} (${fmt(cost)}).`);
       scheduleSave(); renderAll();
     },
     doContract: (id) => {
