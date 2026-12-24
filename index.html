@@ -649,9 +649,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (state.org.underboss && state.org.underboss.districtId === d.id) pts += RANK.underboss.pts;
       if (lieuAt(d.id)) pts += RANK.lieutenant.pts;
       pts += caposAt(d.id).length * RANK.capo.pts;
-      // Distribute soldier pts across defended/player districts
+      // Distribute soldier pts across defended/player districts +1 per soldier attached to a superior
       const myCount = Math.max(1, state.districts.filter(x => x.owner === 'player').length);
-      pts += Math.round((state.org.soldiers * RANK.soldier.pts) / myCount);
+      const roster = Array.isArray(state.org.roster) ? state.org.roster : [];
+      const attachedSoldiers = roster.filter(s => s && (s.superiorId || s.capoId || s.lieutenantId) && s.districtId === d.id).length;
+      const fallbackAttached = roster.length === 0 ? Math.min(state.org.soldiers, caposAt(d.id).length * 2) : 0;
+      pts += Math.round((state.org.soldiers * RANK.soldier.pts) / myCount) + attachedSoldiers + fallbackAttached;
     }
     return pts;
   }
@@ -659,7 +662,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function estimateAttackChance(targetId) {
     const d = state.districts.find(x => x.id === targetId);
     if (!d) return 0;
-    let atk = 32 + state.respect * 0.4 + state.org.soldiers * RANK.soldier.pts + state.org.capos.length * 4;
+    const rosterAtk = Array.isArray(state.org.roster) ? state.org.roster : [];
+    const attachedAtk = rosterAtk.filter(s => s && (s.superiorId || s.capoId || s.lieutenantId)).length;
+    let atk = 32 + state.respect * 0.4 + state.org.soldiers * RANK.soldier.pts + attachedAtk + state.org.capos.length * 4;
     if (state.relics.includes('cigar')) atk += 10;
     const def = d.defense * 10;
     return clamp(Math.round((atk / (atk + def)) * 100), 12, 95);
@@ -687,6 +692,13 @@ document.addEventListener('DOMContentLoaded', () => {
     scheduleSave(); renderAll();
   }
 
+  function isDistrictUnderAttack(districtId) {
+    if (!districtId) return false;
+    const underDefense = Array.isArray(state.defenses) && state.defenses.some(df => df && df.districtId === districtId);
+    const underPlayerAttack = Boolean(state.playerAttack && state.playerAttack.districtId === districtId);
+    return underDefense || underPlayerAttack;
+  }
+
   function launchAttack(id) {
     if (gameSpeed === 0) {
       pushPress('PAUSE ACTIVE', 'Relance le temps (1x, 2x ou 4x) pour lancer un assaut.');
@@ -695,11 +707,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.playerAttack) return;
     const d = state.districts.find(x => x.id === id);
     if (!d || d.owner === 'player' || d.owner === 'neutral' || state.dirtyMoney < 9000) return;
-    const from = findNearestOwned(id, 'player');
+    if (isDistrictUnderAttack(id)) {
+      pushPress('QUARTIER SOUS ATTAQUE', `${d.name} est déjà sous attaque.`);
+      return;
+    }
+    const candidates = state.districts
+      .filter(x => x.owner === 'player' && x.id !== id && !isDistrictUnderAttack(x.id))
+      .sort((a, b) => Math.hypot(a.x - d.x, a.y - d.y) - Math.hypot(b.x - d.x, b.y - d.y));
+    const from = candidates[0] || null;
+    if (!from) {
+      pushPress('ATTAQUE BLOQUÉE', 'Aucun de tes quartiers hors attaque ne peut lancer cet assaut.');
+      return;
+    }
     state.dirtyMoney -= 9000; state.heat = clamp(state.heat + 6, 0, 100);
     state.playerAttack = {
       fromId: from.id, districtId: id, targetOwner: d.owner,
-      progress: 0, duration: 2.0, chance: estimateAttackChance(id)
+      progress: 0, duration: 5.0, chance: estimateAttackChance(id)
     };
     spawnFloat(id, 'ASSAUT !', '#ff6b5c');
     addLog(`⚔️ Assaut lancé sur ${d.name} (~${state.playerAttack.chance}%).`);
@@ -739,6 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function moveUnitTo(kind, unitId, targetId) {
     const d = state.districts.find(x => x.id === targetId);
     if (!d || d.owner !== 'player') return;
+    // Autorise explicitement le redéploiement en cours d'attaque (y compris vers/depuis un quartier attaqué)
     if (kind === 'lieutenant') {
       const l = state.org.lieutenants.find(x => x.id === unitId);
       if (!l || l.moving || l.districtId === targetId) return;
@@ -1183,14 +1207,18 @@ document.addEventListener('DOMContentLoaded', () => {
           if (pd.length) {
             const target = pick(pd);
             if (!state.defenses.some(x => x.districtId === target.id)) {
-              const from = findNearestOwned(target.id, fid);
+              const rivalCandidates = state.districts
+                .filter(x => x.owner === fid && x.id !== target.id && !isDistrictUnderAttack(x.id))
+                .sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y));
+              const from = rivalCandidates[0] || findNearestOwned(target.id, fid);
+              if (isDistrictUnderAttack(from.id)) return;
               state.defenses.push({
                 fromId: from.id, districtId: target.id, attackerId: fid,
-                progress: 0, duration: 2.0, attackPower: 28 + Math.round(rs.respect * 0.65), bonus: 0
+                progress: 0, duration: 5.0, attackPower: Math.max(12, 16 + Math.round(rs.respect * 0.35)), bonus: 0
               });
               pushPress('ATTAQUE !', `${FAMILIES[fid].name} attaque ${target.name} !`);
               addLog(`🚨 ${FAMILIES[fid].name} attaque ${target.name} !`);
-              if (state.autoPauseOnAttack && gameSpeed > 0) { gameSpeed = 0; syncSpeedBtns(); }
+              if (state.autoPauseOnAttack && gameSpeed > 0) { gameSpeed = 0; renderAll(); }
             }
           }
         }
@@ -1630,21 +1658,34 @@ document.addEventListener('DOMContentLoaded', () => {
         panelHtml += `<button disabled>${state.playerAttack.districtId === d.id ? 'Attaque en cours...' : '1 attaque à la fois'}</button>`;
       } else {
         const paused = gameSpeed === 0;
-        panelHtml += `<button class="danger" ${paused ? 'disabled title="Impossible en pause"' : ''} onclick="window.__app.attack('${d.id}')">${paused ? '⏸ Pause — impossible d\'attaquer' : `⚔️ Attaquer (~${chance}% · 9 000 $ · 2 sem.)`}</button>`;
+        const underAtk = isDistrictUnderAttack(d.id);
+        const hasOrigin = state.districts.some(x => x.owner === 'player' && x.id !== d.id && !isDistrictUnderAttack(x.id));
+        const blocked = paused || underAtk || !hasOrigin;
+        const label = paused
+          ? '⏸ Pause — impossible d\'attaquer'
+          : underAtk
+            ? '🛡️ Quartier déjà sous attaque'
+            : !hasOrigin
+              ? '🚫 Quartiers alliés sous attaque'
+              : `⚔️ Attaquer (~${chance}% · 9 000 $ · 2 sem.)`;
+        panelHtml += `<button class="danger" ${blocked ? 'disabled title="Attaque indisponible"' : ''} onclick="window.__app.attack('${d.id}')">${label}</button>`;
       }
     }
 
     let opsHtml = '';
     if (state.playerAttack) {
       const a = state.playerAttack, p = Math.round(a.progress / a.duration * 100);
-      opsHtml += `<div class="op-box attack"><b>Attaque : ${state.districts.find(x => x.id === a.districtId).name}</b> (${p}%)<div class="prog-track"><div class="prog-fill red" style="width:${p}%"></div></div></div>`;
+      const targetD = state.districts.find(x => x.id === a.districtId);
+      const atkScore = Math.round(32 + state.respect * 0.4 + state.org.soldiers * RANK.soldier.pts + state.org.capos.length * 4);
+      const defScore = targetD ? targetD.defense * 10 : 10;
+      opsHtml += `<div class="op-box attack"><b>Attaque : ${targetD ? targetD.name : a.districtId}</b> (${p}%) · Score <b>${atkScore}</b> vs <b>${defScore}</b> (~${a.chance}%)<div class="prog-track"><div class="prog-fill red" style="width:${p}%"></div></div></div>`;
     }
     state.defenses.forEach(df => {
       const dn = state.districts.find(x => x.id === df.districtId).name;
       const myD = getDistrictDefensePts(df.districtId) + df.bonus;
       const diff = df.attackPower - myD;
       const p = Math.round(df.progress / df.duration * 100);
-      opsHtml += `<div class="op-box defense"><b>Défense : ${dn}</b> (${p}%)<br>Défense ${myD} vs Attaque ${df.attackPower} — ${diff > 0 ? `<b style="color:#f87171">Il manque +${diff}</b>` : '<b style="color:#34d399">OK</b>'}<div class="prog-track"><div class="prog-fill" style="width:${p}%"></div></div></div>`;
+      opsHtml += `<div class="op-box defense"><b>Défense : ${dn}</b> (${p}%) · Score Déf <b>${myD}</b> vs Att <b>${df.attackPower}</b> — ${diff > 0 ? `<b style="color:#f87171">Il manque +${diff}</b>` : '<b style="color:#34d399">OK</b>'}<div class="prog-track"><div class="prog-fill" style="width:${p}%"></div></div></div>`;
     });
     state.tasks.forEach(t => {
       const p = Math.round(t.progress / t.duration * 100);
@@ -1719,7 +1760,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <div>
             <h3 style="margin:0">👥 Organigramme Libre — La Famiglia</h3>
             <div style="font-size:12px;color:var(--muted);margin-top:2px">
-              Âge du Parrain : <b style="color:var(--gold-bright)">${state.bossAge || 18} ans</b> •
+              Lieutenants : <b style="color:#d4af37">${state.org.lieutenants.length}/${state.districts.filter(d => d.owner === 'player').length}</b> • Âge du Parrain : <b style="color:var(--gold-bright)">${state.bossAge || 18} ans</b> •
               Salaires : <b style="color:${pay > rev ? '#f87171' : '#f3d778'}">${fmt(pay)}/sem</b> •
               Revenus : <b style="color:#34d399">${fmt(rev)}/sem</b>
             </div>
@@ -2292,6 +2333,15 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     moveOrgRole: (id, fromRole, toRole) => {
       if (fromRole === toRole) return;
+      if (toRole === 'lieutenant') {
+        const myTerritories = state.districts.filter(d => d.owner === 'player').length;
+        if (state.org.lieutenants.length >= myTerritories) {
+          pushPress('LIMITE ATTEINTE', `Maximum ${myTerritories} Lieutenant(s) pour ${myTerritories} territoire(s) contrôlé(s) !`);
+          addLog(`⚠️ Impossible de promouvoir en Lieutenant : limite de ${myTerritories} (1 par territoire).`);
+          renderAll();
+          return;
+        }
+      }
       if (!Array.isArray(state.org.roster)) state.org.roster = [];
       let person = null;
       if (fromRole === 'consigliere' && state.org.consigliere) {
@@ -2386,7 +2436,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (role === 'underboss' && !state.org.underboss) {
         state.dirtyMoney -= r.cost;
         state.org.underboss = { name: 'Vito Marchetti', districtId: state.hqDistrictId };
-      } else if (role === 'lieutenant' && state.org.lieutenants.length < myD.length) {
+      } else if (role === 'lieutenant' && state.org.lieutenants.length < Math.max(1, myD.length)) {
         const empty = myD.find(d => !state.org.lieutenants.some(l => l.districtId === d.id)) || myD[0];
         state.dirtyMoney -= r.cost;
         const n = pick(['Dario Conti', 'Enzo Morel', 'Rico Valeri', 'Paolo Rossi']);
@@ -2698,7 +2748,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Global listeners
   $('tab-nav').querySelectorAll('.tab').forEach(t => t.onclick = () => { activeTab = t.dataset.tab; renderAll(); });
-  document.querySelectorAll('.speed-btn').forEach(b => b.onclick = () => { gameSpeed = Number(b.dataset.speed); renderHUD(); });
+  document.querySelectorAll('.speed-btn').forEach(b => b.onclick = () => {
+    const wasPaused = gameSpeed === 0;
+    gameSpeed = Number(b.dataset.speed);
+    last = performance.now();
+    if (wasPaused && gameSpeed > 0) renderAll(); else renderHUD();
+  });
   $('btn-autopause').onclick = () => { state.autoPauseOnAttack = !state.autoPauseOnAttack; scheduleSave(); renderHUD(); };
   $('btn-reset').onclick = () => { state = createNewState(); scheduleSave(true); renderAll(); };
   function openHelpModal() {
@@ -2723,7 +2778,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-help').onclick = openHelpModal;
   $('modal-backdrop').onclick = (e) => { if (e.target === $('modal-backdrop')) $('modal-backdrop').classList.remove('open'); };
   document.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') { e.preventDefault(); gameSpeed = gameSpeed === 0 ? 1 : 0; renderHUD(); }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      gameSpeed = gameSpeed === 0 ? 1 : 0;
+      last = performance.now();
+      renderAll();
+    }
   });
 
   renderAll();
