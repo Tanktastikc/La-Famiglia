@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>La Famiglia — Édition Impériale (v19.3 · 19.2 — Équilibrée & Score Live)</title>
+<title>La Famiglia — Édition Impériale (v19.4 · 19.2 — Équilibrée & Score Live)</title>
 <meta name="theme-color" content="#d4af37" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -606,6 +606,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Economy & Hierarchy Calculations
+
+  // Universal spending: spends dirtyMoney first, then cleanMoney (since clean money can pay for anything)
+  function totalSpendable() { return (state.dirtyMoney || 0) + (state.cleanMoney || 0); }
+  function canAfford(cost) { return totalSpendable() >= cost; }
+  function spend(cost) {
+    if (!canAfford(cost)) return false;
+    const fromDirty = Math.min(state.dirtyMoney || 0, cost);
+    state.dirtyMoney = (state.dirtyMoney || 0) - fromDirty;
+    const rem = cost - fromDirty;
+    if (rem > 0) state.cleanMoney = Math.max(0, (state.cleanMoney || 0) - rem);
+    return true;
+  }
+
   function getWeeklyRevenue() {
     let rev = 0;
     const isProhib = state.era.key === 'prohibition';
@@ -745,8 +758,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const d = state.districts.find(x => x.id === id);
-    if (!d || d.owner !== 'neutral' || state.dirtyMoney < 6000) return;
-    state.dirtyMoney -= 6000; d.owner = 'player'; d.defense = 2; state.respect += 3;
+    if (!d || d.owner !== 'neutral' || !canAfford(6000)) return;
+    spend(6000); d.owner = 'player'; d.defense = 2; state.respect += 3;
     spawnFloat(id, 'ANNEXÉ !', '#34d399');
     addLog(`🚩 ${d.name} récupéré immédiatement.`);
     pushPress('CHRONIQUE', `La Famiglia annexe ${d.name}.`);
@@ -767,7 +780,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (state.playerAttack) return;
     const d = state.districts.find(x => x.id === id);
-    if (!d || d.owner === 'player' || d.owner === 'neutral' || state.dirtyMoney < 9000) return;
+    if (!d || d.owner === 'player' || d.owner === 'neutral' || !canAfford(9000)) return;
     if (isDistrictUnderAttack(id)) {
       pushPress('QUARTIER SOUS ATTAQUE', `${d.name} est déjà sous attaque.`);
       return;
@@ -780,7 +793,7 @@ document.addEventListener('DOMContentLoaded', () => {
       pushPress('ATTAQUE BLOQUÉE', 'Aucun de tes quartiers hors attaque ne peut lancer cet assaut.');
       return;
     }
-    state.dirtyMoney -= 9000; state.heat = clamp(state.heat + 6, 0, 100);
+    spend(9000); state.heat = clamp(state.heat + 6, 0, 100);
     state.playerAttack = {
       fromId: from.id, districtId: id, targetOwner: d.owner,
       progress: 0, duration: 5.0, chance: estimateAttackChance(id)
@@ -792,8 +805,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function boostDefense(id) {
     const df = state.defenses.find(x => x.districtId === id);
-    if (!df || state.dirtyMoney < 5000) return;
-    state.dirtyMoney -= 5000; df.bonus += 25;
+    if (!df || !canAfford(5000)) return;
+    spend(5000); df.bonus += 25;
     spawnFloat(id, '+25 DÉF', '#7ef2da');
     addLog(`🛡️ Renforts d'urgence envoyés à ${state.districts.find(x => x.id === id).name}.`);
     scheduleSave(); renderAll();
@@ -801,9 +814,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function startBuild(id, bKey) {
     const d = state.districts.find(x => x.id === id), b = BUILDINGS[bKey];
-    if (!d || !b || d.owner !== 'player' || d.buildings.length >= 2 || state.dirtyMoney < b.cost) return;
+    if (!d || !b || d.owner !== 'player' || d.buildings.length >= 2 || !canAfford(b.cost)) return;
     if (state.tasks.some(t => t.districtId === id)) return;
-    state.dirtyMoney -= b.cost;
+    spend(b.cost);
     state.tasks.push({ districtId: id, bKey, label: `${b.icon} ${b.name} (${d.name})`, progress: 0, duration: 1.5 });
     spawnFloat(id, 'TRAVAUX', '#f3d778');
     scheduleSave(); renderAll();
@@ -845,8 +858,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function fundRival(fac) {
-    if (state.dirtyMoney < 5000) return;
-    state.dirtyMoney -= 5000;
+    if (!canAfford(5000)) return;
+    spend(5000);
     state.rivalStates[fac].cash += 8000;
     state.rivalStates[fac].aggro = clamp(state.rivalStates[fac].aggro + 0.08, 0.1, 0.65);
     addLog(`💰 Vous financez discrètement les ${FAMILIES[fac].name} (5 000 $).`);
@@ -1046,8 +1059,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const rev = getWeeklyRevenue();
     const payroll = getWeeklyPayroll();
     state.dirtyMoney += rev;
-    if (state.dirtyMoney >= payroll) state.dirtyMoney -= payroll;
-    else { state.dirtyMoney = 0; state.respect = Math.max(0, state.respect - 2); addLog('⚠️ Trésorerie insuffisante pour les salaires (-2 Respect).'); }
+    if (canAfford(payroll)) spend(payroll);
+    else { state.dirtyMoney = 0; state.cleanMoney = 0; state.respect = Math.max(0, state.respect - 2); addLog('⚠️ Trésorerie insuffisante pour les salaires (-2 Respect).'); }
     let heatDecay = 1.2;
     if (state.politics.prosecutorOwner === 'player') heatDecay += 2.2;
     if (state.politics.laws && state.politics.laws.immunity) heatDecay += 1.5;
@@ -2430,8 +2443,8 @@ document.addEventListener('DOMContentLoaded', () => {
     claim: claimNeutral, attack: launchAttack, defend: boostDefense, build: startBuild,
     bringLieu: bringNearestLieu, fundRival,
     recruitSoldier: () => {
-      if (state.dirtyMoney < RANK.soldier.cost) return;
-      state.dirtyMoney -= RANK.soldier.cost;
+      if (!canAfford(RANK.soldier.cost)) return;
+      spend(RANK.soldier.cost);
       if (!Array.isArray(state.org.roster)) state.org.roster = [];
       const first = pick(['Gino', 'Tonio', 'Marco', 'Luca', 'Enzo', 'Paolo', 'Rico', 'Dario', 'Nino', 'Vito', 'Carlo', 'Bruno']);
       const last  = pick(['Esposito', 'Greco', 'Bellini', 'Ferri', 'Rossi', 'Gallo', 'Conti', 'Morel', 'Valeri', 'Romano']);
@@ -2567,8 +2580,8 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     buyCustomsContact: () => {
-      if (state.dirtyMoney < 25000 || state.world.customsContact) return;
-      state.dirtyMoney -= 25000;
+      if (!canAfford(25000) || state.world.customsContact) return;
+      spend(25000);
       state.world.customsContact = true;
       addLog('🛂 Contact portuaire acheté : chaleur FBI réduite de 40 % sur toutes les routes.');
       scheduleSave(); renderAll();
@@ -2588,8 +2601,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const mode = TRADE_MODES[w.selectedMode] || TRADE_MODES.steamer;
       const hasCustoms = w.customsContact || ownsPortAndCustoms();
       const cost = Math.round(r.baseCost * mode.costMult);
-      if (state.dirtyMoney < cost) return;
-      state.dirtyMoney -= cost;
+      if (!canAfford(cost)) return;
+      spend(cost);
       const gain = Math.round(r.baseGain * (hasMarina ? 1.2 : 1.0) * good.mult * getGoodEraMult(w.selectedGood));
       const duration = r.weeks + mode.weeksAdd;
       const heat = Math.max(1, Math.round((r.baseHeat + good.heat) * mode.heatMult * (hasCustoms ? 0.6 : 1)));
@@ -2609,22 +2622,22 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     hire: (role) => {
       const r = RANK[role];
-      if (!r || state.dirtyMoney < r.cost) return;
+      if (!r || !canAfford(r.cost)) return;
       const myD = state.districts.filter(d => d.owner === 'player');
       if (role === 'underboss' && !state.org.underboss) {
-        state.dirtyMoney -= r.cost;
+        spend(r.cost);
         state.org.underboss = { name: 'Vito Marchetti', districtId: state.hqDistrictId };
       } else if (role === 'lieutenant' && state.org.lieutenants.length < Math.max(1, myD.length)) {
         const empty = myD.find(d => !state.org.lieutenants.some(l => l.districtId === d.id)) || myD[0];
-        state.dirtyMoney -= r.cost;
+        spend(r.cost);
         const n = pick(['Dario Conti', 'Enzo Morel', 'Rico Valeri', 'Paolo Rossi']);
         state.org.lieutenants.push({ id: 'l_' + Date.now(), name: n, initials: n.split(' ').map(w => w[0]).join(''), districtId: empty.id, capoCap: Math.random() < 0.35 ? 4 : 2, moving: null });
       } else if (role === 'capo' && state.org.capos.length < getMaxCapos()) {
-        state.dirtyMoney -= r.cost;
+        spend(r.cost);
         const n = pick(['Bruno Bellini', 'Nino Ferri', 'Matteo Conti', 'Carlo Gallo']);
         state.org.capos.push({ id: 'c_' + Date.now(), name: n, initials: n.split(' ').map(w => w[0]).join(''), districtId: state.hqDistrictId, soldierCap: Math.random() < 0.35 ? 7 : 5, moving: null });
       } else if (role === 'soldier' && state.org.soldiers < getMaxSoldiers()) {
-        state.dirtyMoney -= r.cost; state.org.soldiers += 1;
+        spend(r.cost); state.org.soldiers += 1;
       } else return;
       scheduleSave(); renderAll();
     },
@@ -2662,13 +2675,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!state.diplomacy) state.diplomacy = {};
       if (!state.diplomacy[fac]) state.diplomacy[fac] = { pactWeeks: 0, truceWeeks: 0 };
       if (action === 'pact') {
-        if (state.dirtyMoney < 10000) return;
-        state.dirtyMoney -= 10000;
+        if (!canAfford(10000)) return;
+        spend(10000);
         state.diplomacy[fac].pactWeeks = 12;
         addLog(`🤝 Pacte de non-agression signé avec les ${FAMILIES[fac].name} (12 sem.).`);
       } else if (action === 'truce') {
-        if (state.dirtyMoney < 5000) return;
-        state.dirtyMoney -= 5000;
+        if (!canAfford(5000)) return;
+        spend(5000);
         state.diplomacy[fac].truceWeeks = 6;
         addLog(`🕊️ Trêve temporaire avec les ${FAMILIES[fac].name} (6 sem.).`);
       } else if (action === 'provoke') {
@@ -2681,8 +2694,8 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     trainHeir: () => {
-      if (!state.heir || state.dirtyMoney < 6000) return;
-      state.dirtyMoney -= 6000;
+      if (!state.heir || !canAfford(6000)) return;
+      spend(6000);
       state.heir.loyalty = clamp(state.heir.loyalty + 12, 0, 100);
       addLog(`👑 Formation de ${state.heir.name} (Loyauté : ${state.heir.loyalty}%).`);
       scheduleSave(); renderAll();
@@ -2706,22 +2719,22 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     bribe: () => {
-      if (state.dirtyMoney < 4000) return;
-      state.dirtyMoney -= 4000; state.heat = clamp(state.heat - 12, 0, 100);
+      if (!canAfford(4000)) return;
+      spend(4000); state.heat = clamp(state.heat - 12, 0, 100);
       addLog('👮 Pot-de-vin versé à la police (-12% FBI).');
       scheduleSave(); renderAll();
     },
     campaign: () => {
-      if (state.dirtyMoney < 8000) return;
-      state.dirtyMoney -= 8000;
+      if (!canAfford(8000)) return;
+      spend(8000);
       state.politics.influence.player = (state.politics.influence.player || 0) + 12;
       addLog('📢 Campagne électorale financée (+12 influence).');
       pushPress('ÉLECTIONS', 'La Famiglia mène une campagne éclair à la Mairie.');
       scheduleSave(); renderAll();
     },
     buyProsecutor: () => {
-      if (state.dirtyMoney < 18000 || state.politics.prosecutorOwner === 'player') return;
-      state.dirtyMoney -= 18000;
+      if (!canAfford(18000) || state.politics.prosecutorOwner === 'player') return;
+      spend(18000);
       state.politics.prosecutorOwner = 'player';
       state.heat = clamp(state.heat - 10, 0, 100);
       addLog('⚖️ Le Procureur Général est désormais sous votre contrôle.');
@@ -2729,8 +2742,8 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     smearRival: () => {
-      if (state.dirtyMoney < 6000) return;
-      state.dirtyMoney -= 6000;
+      if (!canAfford(6000)) return;
+      spend(6000);
       const topRival = RIVAL_KEYS.sort((a, b) => (state.politics.influence[b] || 0) - (state.politics.influence[a] || 0))[0];
       state.politics.influence[topRival] = Math.max(0, (state.politics.influence[topRival] || 0) - 10);
       addLog(`📰 Campagne de diffamation contre ${FAMILIES[topRival].name} (-10 influence).`);
@@ -2748,8 +2761,8 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     fbiLeak: () => {
-      if (state.dirtyMoney < 9000) return;
-      state.dirtyMoney -= 9000;
+      if (!canAfford(9000)) return;
+      spend(9000);
       state.respect += 10;
       state.heat = clamp(state.heat - 5, 0, 100);
       addLog('📁 Dossier compromettant fuité : +10 Respect, -5% FBI.');
@@ -2757,8 +2770,8 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     buyoutMayor: (cost) => {
       if (state.politics.mayorOwner === 'player' || state.politics.mayorStance === 'anti_gang') return;
-      if (state.dirtyMoney < cost) return;
-      state.dirtyMoney -= cost;
+      if (!canAfford(cost)) return;
+      spend(cost);
       state.politics.mayorOwner = 'player';
       state.politics.mayorStance = 'family';
       state.politics.mayorBought = true;
@@ -2777,14 +2790,14 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     lawyerMotion: (type) => {
       const law = state.politics.lawyers;
-      if (type === 'delay' && law.tier >= 1 && state.dirtyMoney >= 6000) {
-        state.dirtyMoney -= 6000; state.heat = clamp(state.heat - 15, 0, 100);
+      if (type === 'delay' && law.tier >= 1 && canAfford(6000)) {
+        spend(6000); state.heat = clamp(state.heat - 15, 0, 100);
         addLog('📄 Vice de procédure : chaleur FBI -15%.');
-      } else if (type === 'clear' && law.tier >= 2 && state.dirtyMoney >= 12000) {
-        state.dirtyMoney -= 12000; state.heat = clamp(state.heat - 25, 0, 100);
+      } else if (type === 'clear' && law.tier >= 2 && canAfford(12000)) {
+        spend(12000); state.heat = clamp(state.heat - 25, 0, 100);
         addLog('⚖️ Enquête bloquée par votre cabinet : chaleur FBI -25%.');
-      } else if (type === 'sue' && law.tier >= 3 && state.dirtyMoney >= 15000) {
-        state.dirtyMoney -= 15000;
+      } else if (type === 'sue' && law.tier >= 3 && canAfford(15000)) {
+        spend(15000);
         const r = RIVAL_KEYS.sort((a, b) => (state.politics.influence[b] || 0) - (state.politics.influence[a] || 0))[0];
         state.politics.influence[r] = Math.max(0, (state.politics.influence[r] || 0) - 12);
         addLog(`🔨 Procès intenté contre ${FAMILIES[r].name} (-12 influence).`);
@@ -2825,8 +2838,8 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     resolveScandal: () => {
       const sc = state.politics.activeScandal;
-      if (!sc || state.dirtyMoney < sc.cost) return;
-      state.dirtyMoney -= sc.cost;
+      if (!sc || !canAfford(sc.cost)) return;
+      spend(sc.cost);
       state.politics.activeScandal = null;
       state.heat = clamp(state.heat - 6, 0, 100);
       addLog(`✅ Scandale « ${sc.title} » étouffé.`);
@@ -2856,8 +2869,8 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     fbiRaidRival: () => {
-      if (!state.politics.fbi.controlled || state.dirtyMoney < 45000) return;
-      state.dirtyMoney -= 45000;
+      if (!state.politics.fbi.controlled || !canAfford(45000)) return;
+      spend(45000);
       const r = RIVAL_KEYS.sort((a, b) => (state.rivalStates[b].cash || 0) - (state.rivalStates[a].cash || 0))[0];
       state.rivalStates[r].cash = Math.max(0, Math.round(state.rivalStates[r].cash * 0.55));
       state.politics.influence[r] = Math.max(0, (state.politics.influence[r] || 0) - 15);
@@ -2868,8 +2881,8 @@ document.addEventListener('DOMContentLoaded', () => {
     work: (k, mode = 'clean') => {
       const w = state.works[k]; if (!w || w.done) return;
       const cost = mode === 'racket' ? Math.round(w.cost * 0.70) : w.cost;
-      if (state.dirtyMoney < cost) return;
-      state.dirtyMoney -= cost;
+      if (!canAfford(cost)) return;
+      spend(cost);
       w.done = true;
       let reward = w.reward;
       if (mode === 'racket') {
@@ -2893,24 +2906,24 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleSave(); renderAll();
     },
     media: (k) => {
-      if (k === 'paper' && !state.media.ownsPaper && state.dirtyMoney >= 85000) {
-        state.dirtyMoney -= 85000; state.media.ownsPaper = true;
+      if (k === 'paper' && !state.media.ownsPaper && canAfford(85000)) {
+        spend(85000); state.media.ownsPaper = true;
         addLog('📰 Vous avez racheté Le Quotidien (85 000 $).');
       }
-      if (k === 'radio' && !state.media.ownsRadio && state.dirtyMoney >= 110000) {
-        state.dirtyMoney -= 110000; state.media.ownsRadio = true;
+      if (k === 'radio' && !state.media.ownsRadio && canAfford(110000)) {
+        spend(110000); state.media.ownsRadio = true;
         addLog('📻 Vous avez racheté Radio-Ville (110 000 $).');
       }
       scheduleSave(); renderAll();
     },
     bribeMedia: (k) => {
-      if (k === 'paper' && !state.media.ownsPaper && state.dirtyMoney >= 8000) {
-        state.dirtyMoney -= 8000;
+      if (k === 'paper' && !state.media.ownsPaper && canAfford(8000)) {
+        spend(8000);
         state.media.paperBribedWeeks = (state.media.paperBribedWeeks || 0) + 6;
         addLog('💰 Pot-de-vin versé au Quotidien (6 sem. : +2 influence/sem).');
       }
-      if (k === 'radio' && !state.media.ownsRadio && state.dirtyMoney >= 10000) {
-        state.dirtyMoney -= 10000;
+      if (k === 'radio' && !state.media.ownsRadio && canAfford(10000)) {
+        spend(10000);
         state.media.radioBribedWeeks = (state.media.radioBribedWeeks || 0) + 6;
         addLog('💰 Pot-de-vin versé à Radio-Ville (6 sem. : -0,8 % FBI/sem).');
       }
@@ -2918,8 +2931,8 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     route: (i) => {
       const r = [{ cost: 12000, gain: 21000, heat: 9 }, { cost: 15000, gain: 26500, heat: 11 }, { cost: 18000, gain: 32000, heat: 13 }][i];
-      if (!r || state.dirtyMoney < r.cost) return;
-      state.dirtyMoney -= r.cost; state.dirtyMoney += r.gain; state.heat = clamp(state.heat + r.heat, 0, 100);
+      if (!r || !canAfford(r.cost)) return;
+      spend(r.cost); state.dirtyMoney += r.gain; state.heat = clamp(state.heat + r.heat, 0, 100);
       scheduleSave(); renderAll();
     }
   };
